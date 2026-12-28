@@ -70,13 +70,19 @@ Each poll requests Borsa Erbil's Telegram preview, Qamar Alfajr and Hatwan Excha
 
 Qamar Alfajr can return HTTP 403 to automated clients. Check `Providers` to see which sources contributed. Public pages can change or show stale prices. The [usage guide](https://github.com/TheKurdishProgrammer/IqdExchangeRates/blob/main/docs/usage.md) shows how to require two sources and reject old snapshots in an ASP.NET Core endpoint.
 
+### Optional Qamar browser provider
+
+Version 1.1.0 adds a separate `IqdExchangeRates.QamarPlaywright` package. Register `builder.Services.AddQamarPlaywright();` to replace the Qamar HTTP request with an hourly Chromium visit. The callback stays the same. The browser also received HTTP 403 in live testing, so check `update.Providers` before relying on a Qamar price.
+
+See `docs/qamar-playwright.md` in the repository or the core package for installation and scheduling. The default installation has no Playwright dependency.
+
 ## Run from source
 
 From the repository root with a .NET SDK that supports .NET 8, run the following commands. Tests use simulated providers and time. The sample contacts live providers.
 
 ```sh
 dotnet test -c Release
-dotnet pack src/IqdExchangeRates -c Release -o artifacts
+dotnet pack -c Release -o artifacts
 dotnet run --project samples/ConsoleApp
 ```
 

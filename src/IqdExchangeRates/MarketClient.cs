@@ -6,7 +6,15 @@ using Microsoft.Extensions.Logging;
 
 namespace IqdExchangeRates;
 
-internal sealed class MarketClient(HttpClient client, ILogger<MarketClient> logger)
+/// <summary>Replaces the default HTTP lookup of Qamar Alfajr's IQD sell price.</summary>
+public interface IQamarRateSource
+{
+    /// <summary>Return the quote for 100 USD or null when no new quote is available.</summary>
+    Task<decimal?> GetSellPriceAsync(CancellationToken cancellationToken);
+}
+
+internal sealed class MarketClient(HttpClient client, ILogger<MarketClient> logger,
+    IQamarRateSource? qamar = null)
 {
     private const decimal MinValidRate = 1000m;
     private const decimal MaxValidRate = 2000m;
@@ -15,19 +23,25 @@ internal sealed class MarketClient(HttpClient client, ILogger<MarketClient> logg
     {
         var reads = await Task.WhenAll(
             ReadAsync("Telegram Borsa_Erbil", "https://t.me/s/Borsa_Erbil", ParseTelegram, cancellationToken),
-            ReadAsync("Qamar Alfajr", "https://qamaralfajr.com/production/exchange_rates.php", ParseQamar, cancellationToken),
+            qamar is null
+                ? ReadAsync("Qamar Alfajr", "https://qamaralfajr.com/production/exchange_rates.php", ParseQamar, cancellationToken)
+                : ReadAsync("Qamar Alfajr", qamar.GetSellPriceAsync, cancellationToken),
             ReadAsync("Hatwan Exchange", "https://hatwanexchange.com/", ParseHatwan, cancellationToken));
 
         return reads.OfType<ProviderRate>().ToArray();
     }
 
-    private async Task<ProviderRate?> ReadAsync(string name, string url,
-        Func<string, decimal> parse, CancellationToken cancellationToken)
+    private Task<ProviderRate?> ReadAsync(string name, string url,
+        Func<string, decimal> parse, CancellationToken cancellationToken) =>
+        ReadAsync(name, async token => parse(await client.GetStringAsync(url, token)), cancellationToken);
+
+    private async Task<ProviderRate?> ReadAsync(string name,
+        Func<CancellationToken, Task<decimal?>> fetch, CancellationToken cancellationToken)
     {
         try
         {
-            var html = await client.GetStringAsync(url, cancellationToken);
-            return new ProviderRate(name, Normalize(parse(html)));
+            var raw = await fetch(cancellationToken);
+            return raw.HasValue ? new ProviderRate(name, Normalize(raw.Value)) : null;
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
