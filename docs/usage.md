@@ -96,14 +96,10 @@ The scope is disposed when the callback completes. Await the write inside the ca
 | Source | Reading |
 | --- | --- |
 | [Borsa Erbil](https://t.me/s/Borsa_Erbil) | Most recent matching dollar/Erbil post in the public Telegram preview |
-| [Qamar Alfajr](https://qamaralfajr.com/production/exchange_rates.php) | Sell value in the IQD row when the site returns the rate table |
+| [Qamar Alfajr](https://qamaralfajr.com/System/production/live/exchange_rates_data.php) | `currency-1-sell` value (IQD/USD) from the live JSON endpoint |
 | [Hatwan Exchange](https://hatwanexchange.com/) | USD sale value embedded in the page |
 
 Qamar Alfajr has returned HTTP 403 to automated clients. The service skips its quote when that happens. Review the provider names in `update.Providers` and the host's logs when investigating missing prices. Public pages can change, return stale information, or become unavailable. Verify prices independently before relying on them for transactions.
-
-## Optional browser integration
-
-The core package uses HTTP by default. The companion package replaces only the Qamar lookup. See [the setup guide](qamar-playwright.md) for Chromium installation, hourly scheduling and limitations. The core callback receives only the current poll's successful quotes.
 
 ## Troubleshooting
 

@@ -66,23 +66,19 @@ Need a database or another scoped dependency? Use the overload `(services, updat
 
 ## Provider availability
 
-Each poll requests Borsa Erbil's Telegram preview, Qamar Alfajr and Hatwan Exchange concurrently. The service excludes failed requests and prices outside 1,000–2,000 IQD per USD. A single valid quote is enough to trigger a callback. If all sources fail, the service logs a warning and waits for the next poll.
+Each poll requests Borsa Erbil's Telegram preview, Qamar Alfajr's live JSON endpoint (`currency-1-sell` for IQD/USD) and Hatwan Exchange concurrently. The service excludes failed requests and prices outside 1,000–2,000 IQD per USD. A single valid quote is enough to trigger a callback. If all sources fail, the service logs a warning and waits for the next poll.
 
 Qamar Alfajr can return HTTP 403 to automated clients. Check `Providers` to see which sources contributed. Public pages can change or show stale prices. The [usage guide](https://github.com/TheKurdishProgrammer/IqdExchangeRates/blob/main/docs/usage.md) shows how to require two sources and reject old snapshots in an ASP.NET Core endpoint.
 
-### Optional Qamar browser provider
-
-Version 1.1.0 adds a separate `IqdExchangeRates.QamarPlaywright` package. Register `builder.Services.AddQamarPlaywright();` to replace the Qamar HTTP request with an hourly Chromium visit. The callback stays the same. The browser also received HTTP 403 in live testing, so check `update.Providers` before relying on a Qamar price.
-
-See `docs/qamar-playwright.md` in the repository or the core package for installation and scheduling. The default installation has no Playwright dependency.
-
 ## Run from source
+
+See the [release guide](docs/releasing.md) for publishing to GitHub and NuGet.org from PowerShell.
 
 From the repository root with a .NET SDK that supports .NET 8, run the following commands. Tests use simulated providers and time. The sample contacts live providers.
 
 ```sh
 dotnet test -c Release
-dotnet pack -c Release -o artifacts
+dotnet pack src/IqdExchangeRates -c Release -o artifacts
 dotnet run --project samples/ConsoleApp
 ```
 

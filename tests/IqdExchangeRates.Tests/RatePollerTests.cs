@@ -13,7 +13,7 @@ public class RatePollerTests
             <div class="tgme_widget_message_text">دۆلار هەولێر 154,000</div>
             <div class="tgme_widget_message_text">دۆلار <b>هەولێر</b> 160,000</div>
             """,
-        "qamaralfajr.com" => "<tr>IQD <td data-qamar-rate-key='currency-5-sell' data-qamar-rate-value='162500.0000'></td></tr>",
+        "qamaralfajr.com" => """{"ok":true,"rates":{"currency-1-sell":{"value":"162500.000000000000","display":"162,500"},"currency-1-buy":{"value":"162000.000000000000","display":"162,000"},"currency-5-sell":{"value":"127.000000000000","display":"127"}}}""",
         "hatwanexchange.com" => "<div data-page=\"" +
             WebUtility.HtmlEncode("""{"props":{"currencies":[{"currency_code":"USD","sale":"165,000"}]}}""") + "\"></div>",
         _ => throw new InvalidOperationException(host)
@@ -47,7 +47,38 @@ public class RatePollerTests
     }
 
     [Fact]
-    public async Task StartAsync_QamarAlfajr_UsesProductionUrlAndSellQuote()
+    public async Task StartAsync_QamarAlfajr_UsesLiveJsonUrlAndCurrency1Sell()
+    {
+        var services = new ServiceCollection();
+        RateUpdate? received = null;
+        HttpRequestMessage? qamarRequest = null;
+        services.AddIqdExchangeRates(_ => { }, (update, _) =>
+        {
+            received = update;
+            return Task.CompletedTask;
+        }).ConfigurePrimaryHttpMessageHandler(() => new FakeHttp(req =>
+        {
+            if (req.RequestUri!.Host != "qamaralfajr.com") return "";
+            qamarRequest = req;
+            return Quotes(req.RequestUri.Host);
+        }));
+
+        await using var provider = services.BuildServiceProvider();
+        var job = provider.GetRequiredService<IHostedService>();
+        await job.StartAsync(default);
+        await job.StopAsync(default);
+        Assert.NotNull(qamarRequest);
+        Assert.Equal("https://qamaralfajr.com/System/production/live/exchange_rates_data.php",
+            qamarRequest.RequestUri!.AbsoluteUri);
+        Assert.Contains("application/json", qamarRequest.Headers.Accept.ToString());
+        Assert.Contains("en-US", qamarRequest.Headers.AcceptLanguage.ToString());
+        Assert.NotNull(received);
+        Assert.Equal("Qamar Alfajr", Assert.Single(received.Providers).Provider);
+        Assert.Equal(1625m, received.Rate);
+    }
+
+    [Fact]
+    public async Task StartAsync_QamarAlfajrOkFalse_SkipsQamarQuote()
     {
         var services = new ServiceCollection();
         RateUpdate? received = null;
@@ -55,15 +86,17 @@ public class RatePollerTests
         {
             received = update;
             return Task.CompletedTask;
-        }).ConfigurePrimaryHttpMessageHandler(() => new FakeHttp(host => host == "qamaralfajr.com" ? Quotes(host) : ""));
+        }).ConfigurePrimaryHttpMessageHandler(() => new FakeHttp(host => host == "qamaralfajr.com"
+            ? """{"ok":false,"rates":{"currency-1-sell":{"value":"162500.000000000000","display":"162,500"}}}"""
+            : Quotes(host)));
 
         await using var provider = services.BuildServiceProvider();
         var job = provider.GetRequiredService<IHostedService>();
         await job.StartAsync(default);
         await job.StopAsync(default);
         Assert.NotNull(received);
-        Assert.Equal("Qamar Alfajr", Assert.Single(received.Providers).Provider);
-        Assert.Equal(1625m, received.Rate);
+        Assert.Equal(2, received.Providers.Count);
+        Assert.DoesNotContain(received.Providers, p => p.Provider == "Qamar Alfajr");
     }
     [Fact]
     public async Task PollAsync_InvalidAndMissingQuotes_SkipsEmptyPollThenUsesValidPricesOnly()
@@ -164,14 +197,18 @@ public class RatePollerTests
         }, (_, _) => Task.CompletedTask));
     }
 
-    private sealed class FakeHttp(Func<string, string> respond) : HttpMessageHandler
+    private sealed class FakeHttp : HttpMessageHandler
     {
+        private readonly Func<HttpRequestMessage, string> _respond;
+        public FakeHttp(Func<string, string> respond) => _respond = req => respond(req.RequestUri!.Host);
+        public FakeHttp(Func<HttpRequestMessage, string> respond) => _respond = respond;
+
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token) =>
             Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
             {
                 Content = new StringContent(request.RequestUri!.Host == "qamaralfajr.com" &&
-                    request.RequestUri.AbsoluteUri != "https://qamaralfajr.com/production/exchange_rates.php"
-                    ? "" : respond(request.RequestUri.Host))
+                    request.RequestUri.AbsoluteUri != "https://qamaralfajr.com/System/production/live/exchange_rates_data.php"
+                    ? "" : _respond(request))
             });
     }
 

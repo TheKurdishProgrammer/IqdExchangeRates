@@ -6,15 +6,7 @@ using Microsoft.Extensions.Logging;
 
 namespace IqdExchangeRates;
 
-/// <summary>Replaces the default HTTP lookup of Qamar Alfajr's IQD sell price.</summary>
-public interface IQamarRateSource
-{
-    /// <summary>Return the quote for 100 USD or null when no new quote is available.</summary>
-    Task<decimal?> GetSellPriceAsync(CancellationToken cancellationToken);
-}
-
-internal sealed class MarketClient(HttpClient client, ILogger<MarketClient> logger,
-    IQamarRateSource? qamar = null)
+internal sealed class MarketClient(HttpClient client, ILogger<MarketClient> logger)
 {
     private const decimal MinValidRate = 1000m;
     private const decimal MaxValidRate = 2000m;
@@ -23,25 +15,31 @@ internal sealed class MarketClient(HttpClient client, ILogger<MarketClient> logg
     {
         var reads = await Task.WhenAll(
             ReadAsync("Telegram Borsa_Erbil", "https://t.me/s/Borsa_Erbil", ParseTelegram, cancellationToken),
-            qamar is null
-                ? ReadAsync("Qamar Alfajr", "https://qamaralfajr.com/production/exchange_rates.php", ParseQamar, cancellationToken)
-                : ReadAsync("Qamar Alfajr", qamar.GetSellPriceAsync, cancellationToken),
+            ReadAsync("Qamar Alfajr",
+                "https://qamaralfajr.com/System/production/live/exchange_rates_data.php",
+                ParseQamar, cancellationToken,
+                static req =>
+                {
+                    req.Headers.Accept.ParseAdd("application/json, text/plain, */*");
+                    req.Headers.AcceptLanguage.ParseAdd("en-US,en;q=0.9");
+                }),
             ReadAsync("Hatwan Exchange", "https://hatwanexchange.com/", ParseHatwan, cancellationToken));
 
         return reads.OfType<ProviderRate>().ToArray();
     }
 
-    private Task<ProviderRate?> ReadAsync(string name, string url,
-        Func<string, decimal> parse, CancellationToken cancellationToken) =>
-        ReadAsync(name, async token => parse(await client.GetStringAsync(url, token)), cancellationToken);
-
-    private async Task<ProviderRate?> ReadAsync(string name,
-        Func<CancellationToken, Task<decimal?>> fetch, CancellationToken cancellationToken)
+    private async Task<ProviderRate?> ReadAsync(string name, string url,
+        Func<string, decimal> parse, CancellationToken cancellationToken,
+        Action<HttpRequestMessage>? configure = null)
     {
         try
         {
-            var raw = await fetch(cancellationToken);
-            return raw.HasValue ? new ProviderRate(name, Normalize(raw.Value)) : null;
+            using var request = new HttpRequestMessage(HttpMethod.Get, url);
+            configure?.Invoke(request);
+            using var response = await client.SendAsync(request, cancellationToken);
+            response.EnsureSuccessStatusCode();
+            var raw = parse(await response.Content.ReadAsStringAsync(cancellationToken));
+            return new ProviderRate(name, Normalize(raw));
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -83,18 +81,17 @@ internal sealed class MarketClient(HttpClient client, ILogger<MarketClient> logg
         throw new InvalidOperationException("No dollar/Erbil price post found");
     }
 
-    // Server-rendered table; the IQD row carries the sell price in
-    // data-qamar-rate-key='currency-N-sell' data-qamar-rate-value='162500.0000'.
-    private static decimal ParseQamar(string html)
+    // Live JSON endpoint: {"ok":true,"rates":{"currency-1-sell":{"value":"168750.000000000000","display":"168,750"},...}}
+    // currency-1 is the IQD/USD pair.
+    private static decimal ParseQamar(string json)
     {
-        var iqdRow = html.Split("<tr").FirstOrDefault(row => row.Contains("IQD"))
-            ?? throw new InvalidOperationException("IQD row not found");
+        using var doc = JsonDocument.Parse(json);
+        var root = doc.RootElement;
+        if (!root.TryGetProperty("ok", out var ok) || ok.ValueKind != JsonValueKind.True)
+            throw new InvalidOperationException("Qamar Alfajr response did not indicate success");
 
-        var sell = Regex.Match(iqdRow,
-            @"data-qamar-rate-key=['""][^'""]*-sell['""]\s+data-qamar-rate-value=['""]([\d.,]+)['""]");
-        if (!sell.Success) throw new InvalidOperationException("IQD sell value not found");
-
-        return ParseNumber(sell.Groups[1].Value);
+        var sell = root.GetProperty("rates").GetProperty("currency-1-sell").GetProperty("value");
+        return sell.ValueKind == JsonValueKind.String ? ParseNumber(sell.GetString()!) : sell.GetDecimal();
     }
 
     // Inertia.js page: the rates are JSON in <div id="app" data-page="...">,
